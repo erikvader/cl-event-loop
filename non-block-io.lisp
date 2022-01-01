@@ -5,22 +5,27 @@
    :make-buffered-stream
    :read-line-non-block
    :read-line-block
-   :read-line-timeout))
+   :read-line-timeout
+   :eof-p))
 (in-package :non-block-io)
 
 (defclass buffered-stream ()
   ((partial-line
     :initform (make-array 10 :element-type 'character :fill-pointer 0 :adjustable t))
    (stream
-    :initarg :stream)))
+    :initarg :stream)
+   (eof
+    :initform nil)))
 
 (defun make-buffered-stream (stream)
   "Create a line-buffered stream object."
   (make-instance 'buffered-stream :stream stream))
 
 (defun read-line-impl (bs read-fun)
-  (with-slots (partial-line stream) bs
+  (with-slots (partial-line stream eof) bs
     (let ((mc (funcall read-fun stream nil t)))
+      (when (eq mc t)
+        (setf eof t))
       (cond ((or (eql mc #\Newline)
                  (and (eq mc t)
                       (> (fill-pointer partial-line) 0)))
@@ -46,6 +51,10 @@ more characters to read."
   (handler-case (sb-sys:with-deadline (:seconds (float timeout-sec))
                   (read-line-block bs))
     (sb-sys:deadline-timeout () nil)))
+
+(defun eof-p (bs)
+  "non-nil if eof has been reached, i.e. there will never be any new lines."
+  (slot-value bs 'eof))
 
 ;; NOTE: test code
 ;; (let ((sb (make-buffered-stream *standard-input*)))
