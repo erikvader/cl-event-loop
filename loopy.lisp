@@ -1,8 +1,11 @@
 (defpackage :loopy
   (:use :cl :non-block-io :arrows :iterate :queues :alexandria)
   (:import-from :osicat :get-monotonic-time)
-  (:shadowing-import-from :log :log))
+  (:shadowing-import-from :log :log)
+  (:export :start))
 (in-package :loopy)
+(require :queues.simple-queue)
+(require :queues.priority-queue)
 
 (defun car< (cs1 cs2)
   (< (car cs1) (car cs2)))
@@ -27,10 +30,11 @@
                   (for thunk next (qpop thunks))
                   (multiple-value-bind (cmd next-thunk) (funcall thunk)
                     (let ((next-thunk (cond
-                                        ((null next-thunk))
+                                        ((null next-thunk) nil)
                                         ((functionp next-thunk)
                                          next-thunk)
-                                        ((eq t next-thunk)
+                                        ((or (eq t next-thunk)
+                                             (eq :myself next-thunk))
                                          thunk)
                                         (t
                                          (error "received invalid next-thunk: ~s"
@@ -46,11 +50,12 @@
                                   (cons (+ (get-monotonic-time)
                                            (cdr cmd)))
                                   (qpush sleepers)))
-                        ((or (null cmd)
-                             (eq cmd :none))
+                        ((eq cmd :none)
                          (some->> next-thunk (qpush thunks)))
                         ((eq cmd :exit)
                          (log "received the cmd :exit")
+                         (when next-thunk
+                           (log "but weirdly with a non-nil thunk: " next-thunk))
                          (return-from main))
                         (t
                          (error "received unknown cmd: ~s" cmd))))))
@@ -64,16 +69,27 @@
             ;; check io
             (when stdin-thunk
               (if (eof-p stdin)
-                  (progn (qpush thunks (lambda () (funcall stdin-thunk nil)))
+                  (progn (qpush thunks (let ((stdin-thunk stdin-thunk))
+                                         (lambda () (funcall stdin-thunk nil))))
                          (setq stdin-thunk nil))
                   (when-let (line (read-line-non-block stdin))
                     (qpush thunks (let ((stdin-thunk stdin-thunk))
                                     (lambda () (funcall stdin-thunk line))))
                     (setq stdin-thunk nil))))
             ;; maybe sleep, maybe block
-            ;TODO: buf-io-poll med timeout
-            (cond
-              ((qtop thunks))
-              ())
-            (sleep 1)))
+            (let ((thunks-p (qtop thunks))
+                  (sleepers-p (qtop sleepers))
+                  (stdin-p (and stdin-thunk (not (eof-p stdin)))))
+              (cond
+                (thunks-p nil)
+                ((and sleepers-p stdin-p)
+                 (listen-timeout stdin (max 0 (- (car (qtop sleepers))
+                                                 (get-monotonic-time)))))
+                ((and (not sleepers-p) stdin-p)
+                 (listen-block stdin))
+                ((and sleepers-p (not stdin-p))
+                 (sleep (max 0 (- (car (qtop sleepers))
+                                  (get-monotonic-time)))))
+                ;; otherwise, there is nothing to do
+                ))))
     (log "exited")))
