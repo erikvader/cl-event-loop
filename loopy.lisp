@@ -15,7 +15,7 @@
                   (iter (for i in initial-thunks)
                         (qpush x i))
                   x))
-        (sleepers (make-queue :priority-queue :comparison #'car<))
+        (sleepers (make-queue :priority-queue :compare #'car<))
         (stdin (make-buffered-stream *standard-input*))
         stdin-thunk)
     (block main
@@ -28,34 +28,40 @@
             (iter (with n = (qsize thunks))
                   (for i below n)
                   (for thunk next (qpop thunks))
-                  (multiple-value-bind (cmd next-thunk) (funcall thunk)
-                    (let ((next-thunk (cond
-                                        ((null next-thunk) nil)
-                                        ((functionp next-thunk)
-                                         next-thunk)
-                                        ((or (eq t next-thunk)
-                                             (eq :myself next-thunk))
-                                         thunk)
-                                        (t
-                                         (error "received invalid next-thunk: ~s"
-                                                next-thunk)))))
+                  (multiple-value-bind (cmd next-thunks) (funcall thunk)
+                    (let ((next-thunks (iter (with ts = (if (listp next-thunks)
+                                                            next-thunks
+                                                            (list next-thunks)))
+                                             (for f in ts)
+                                             (collect (cond
+                                                        ((functionp f) f)
+                                                        ((or (eq t f)
+                                                             (eq :myself f))
+                                                         thunk)
+                                                        (t
+                                                         (error "received invalid thunks: ~s"
+                                                                next-thunks)))))))
                       (cond
                         ((eq cmd :stdin)
-                         (when stdin-thunk
-                           (error "can't have two thunks waiting on stdin at the same time"))
-                         (setq stdin-thunk next-thunk))
+                         (assert (not stdin-thunk) nil "a thunk is already waiting for stdin")
+                         (assert (= 1 (length next-thunks)) nil
+                                 "can't have two thunks waiting on stdin at the same time")
+                         (setq stdin-thunk (first next-thunks)))
                         ((and (consp cmd)
                               (eq (car cmd) :sleep))
-                         (some->> next-thunk
-                                  (cons (+ (get-monotonic-time)
-                                           (cdr cmd)))
-                                  (qpush sleepers)))
+                         (assert next-thunks nil "there are no thunks to schedule")
+                         (dolist (nt next-thunks)
+                           (->> nt
+                                (cons (+ (get-monotonic-time)
+                                         (cdr cmd)))
+                                (qpush sleepers))))
                         ((eq cmd :none)
-                         (some->> next-thunk (qpush thunks)))
+                         (dolist (nt next-thunks)
+                           (qpush thunks nt)))
                         ((eq cmd :exit)
                          (log "received the cmd :exit")
-                         (when next-thunk
-                           (log "but weirdly with a non-nil thunk: " next-thunk))
+                         (when next-thunks
+                           (log "but weirdly with a non-nil thunk: " next-thunks))
                          (return-from main))
                         (t
                          (error "received unknown cmd: ~s" cmd))))))
