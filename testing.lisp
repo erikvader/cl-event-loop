@@ -36,4 +36,26 @@
 (defun quitter ()
   (values '(cmd/sleep 10) (lambda () 'cmd/exit)))
 
-(start #'forker)
+(defun move-in-move-out ()
+  (values 'cmd/none (list (lambda ()
+                            (values 'cmd/move-in (lambda (addr)
+                                                   (log "I moved in!" addr)
+                                                   (list 'cmd/move-out addr)))))))
+
+(defun receiver ()
+  (values 'cmd/move-in
+          (lambda (addr1)
+            (values 'cmd/move-in
+                    (lambda (addr2)
+                      (values 'cmd/none
+                              (list (lambda () (sender addr1 addr2))
+                                    (lambda ()
+                                      (values (list 'cmd/recv addr2)
+                                              (lambda (msg from)
+                                                (log msg from)
+                                                'cmd/none))))))))))
+
+(defun sender (from to)
+  (list 'cmd/send to "hejsan" from))
+
+(start #'receiver)

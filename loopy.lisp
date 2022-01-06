@@ -7,7 +7,11 @@
    :cmd/stdin
    :cmd/sleep
    :cmd/none
-   :cmd/exit))
+   :cmd/exit
+   :cmd/move-in
+   :cmd/move-out
+   :cmd/send
+   :cmd/recv))
 (in-package :loopy)
 (require :queues.simple-queue)
 (require :queues.priority-queue)
@@ -35,13 +39,78 @@
    (exit
     :documentation "non-nil if the loop should stop"
     :accessor exit
-    :initform nil)))
+    :initform nil
+    :type boolean)
+   (inboxes
+    :documentation "mapping addresses to queues, i.e., inboxes."
+    :accessor inboxes
+    :initform (make-hash-table)
+    :type hash-table)
+   (waiting
+    :documentation "mapping addresses to thunks that are waiting for a message"
+    :accessor waiting
+    :initform (make-hash-table)
+    :type hash-table)
+   (next-address
+    :documentation "the next available address"
+    :accessor next-address
+    :initform 0
+    :type fixnum)))
 
 (defun nothing-to-do-p (state)
   (with-slots (thunks sleepers stdin-thunk) state
     (and (not (qtop thunks))
          (not (qtop sleepers))
          (not stdin-thunk))))
+
+(defun cmd/move-in (state next-thunks)
+  (with-slots (thunks next-address inboxes) state
+    (log "moved in" (length next-thunks) "thunks with address" next-address)
+    (iter (with n = next-address)
+          (for nt in next-thunks)
+          (qpush thunks (lambda () (funcall nt n))))
+    (setf (gethash next-address inboxes)
+          (make-queue :simple-queue))
+    (incf next-address)))
+
+(defun cmd/move-out (state next-thunks address)
+  (cmd/none state next-thunks)
+  (with-slots (inboxes waiting) state
+    (log "moved out" address ","
+         "there were" (qsize (gethash address inboxes)) "messages that got thrown away")
+    (remhash address inboxes)
+    (when (remhash address waiting)
+      (log "threw away a thunk that was waiting for a message on" address))))
+
+(defun moved-in-p (state address)
+  (gethash address (inboxes state) nil))
+
+(defun cmd/recv (state next-thunks my-address)
+  (assert (moved-in-p state my-address))
+  (assert (= 1 (length next-thunks)) () "can only give the message to one thunk") ;;TODO: eller?
+  (with-slots (waiting inboxes thunks) state
+    (assert (not (gethash my-address waiting nil)) () "there already is a thunk waiting on this address")
+    (if-let (m (qpop (gethash my-address inboxes) nil))
+      (destructuring-bind (msg . sender) m
+          (log "queueing a thunk with address" my-address "which received a message from" sender)
+          (qpush thunks (lambda ()
+                          (funcall (car next-thunks) msg sender))))
+      (progn
+        (log "there are no messages for" my-address ", going into waiting")
+        (setf (gethash my-address waiting)
+              (car next-thunks))))))
+
+(defun cmd/send (state next-thunks to-address msg from-address)
+  (assert (moved-in-p state to-address))
+  (assert (moved-in-p state from-address))
+  (cmd/none state next-thunks)
+  (log "sent" msg "to" to-address "from" from-address)
+  (with-slots (thunks waiting inboxes) state
+    (qpush (gethash to-address inboxes)
+           (cons msg from-address))
+    (when-let (w (gethash to-address waiting nil))
+      (remhash to-address waiting)
+      (cmd/recv state (list w) to-address))))
 
 (defun cmd/exit (state next-thunks)
   (log "received the cmd :exit")
