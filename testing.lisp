@@ -6,35 +6,34 @@
 
 (defun hello-world ()
   (log "hejsan svejsan!")
-  :none)
+  'cmd/none)
 
 (defun chain ()
   (log "goddag")
-  (values :none #'hello-world))
+  (values 'cmd/none #'hello-world))
 
 (defun spammer ()
   (log "a~%")
-  (values '(:sleep . 1) :myself))
+  (values '(cmd/sleep 1) :myself))
 
 (defun spammer2 ()
   (log "b~%")
-  (values '(:sleep . 2) :myself))
+  (values '(cmd/sleep 2) :myself))
 
 (defun faulty ()
   (log "hej"))
 
 (defun input ()
   (log "reading input...")
-  (values :stdin (lambda (line)
-                   (log "i read: " line)
-                   :none)))
+  (values 'cmd/stdin (lambda (line)
+                       (log "i read: " line)
+                       'cmd/none)))
 
 (defun forker ()
   (log "I am a fork")
-  (values :none (list #'chain #'hello-world)))
+  (values 'cmd/none (list #'chain #'hello-world #'quitter)))
 
 (defun quitter ()
-  (values '(:sleep . 10) (lambda () :exit)))
+  (values '(cmd/sleep 10) (lambda () 'cmd/exit)))
 
-;TODO: input försvinner om jag väntar för länge
-(start (list #'spammer #'spammer2 #'input))
+(start #'forker)

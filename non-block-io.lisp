@@ -74,8 +74,14 @@ character is available and nil otherwise."
 
 ;; NOTE: test code
 ;; (let ((sb (make-buffered-stream *standard-input*)))
-;;   ;; (format t "read1~%")
-;;   (format t "res1:~s~%" (read-line-timeout sb 5))
-;;   (princ "timeout!!")
-;;   (terpri)
-;;   (format t "res2:~s~%" (read-line-timeout sb 5)))
+  ;; (listen-timeout sb 5)
+  ;; (print (eof-p sb))
+  ;; (loop
+  ;;  (format t "waiting...")
+  ;;  (listen-timeout sb 5)
+  ;;   (when (eof-p sb) (return))
+  ;;  (format t "res1:~s~%" (read-line-non-block sb)))
+  ;; (princ "timeout!!")
+  ;; (terpri)
+  ;; (format t "res2:~s~%" (read-line-timeout sb 5))
+  ;; )
