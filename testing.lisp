@@ -36,6 +36,11 @@
 (defun quitter ()
   (values '(cmd/sleep 10) (lambda () 'cmd/exit)))
 
+(defun singaller ()
+  (log "hej")
+  (thunk-return 'cmd/none)
+  (log "im not written!"))
+
 (defun move-in-move-out ()
   (values 'cmd/none (list (lambda ()
                             (values 'cmd/move-in (lambda (addr)
@@ -50,12 +55,42 @@
                       (values 'cmd/none
                               (list (lambda () (sender addr1 addr2))
                                     (lambda ()
-                                      (values (list 'cmd/recv addr2)
-                                              (lambda (msg from)
-                                                (log msg from)
-                                                'cmd/none))))))))))
+                                      (let ((tail (lambda ()
+                                                    (log "the end")
+                                                    'cmd/none))
+                                            body)
+                                        (macrolet ((recurse ()
+                                                     '(thunk-return 'cmd/none body))
+                                                   (skip ()
+                                                     '(thunk-return 'cmd/none tail)))
+                                          (setq body (lambda ()
+                                                       (log "body")
+                                                       (values (list 'cmd/recv addr2)
+                                                               (lambda (msg from)
+                                                                 (log msg from)
+                                                                 (when (string= msg "hejsan")
+                                                                   (recurse))
+                                                                 (skip)))))
+                                          (recurse)))))))))))
 
 (defun sender (from to)
-  (list 'cmd/send to "hejsan" from))
+  (values
+   (list 'cmd/send to "hejsan" from)
+   (lambda ()
+     (list 'cmd/send to "hejsan2" from))))
 
-(start #'receiver)
+(defactor stdin-actor
+    ()
+  (await (stdin line))
+  (format t "i read ~a" line))
+
+(defactor spawner
+    ((x nil))
+  (await (if x
+             ((format t "yay~%"))
+             ((format t "nay1~%")
+              (await (wait 1))
+              (format t "nay2~%"))))
+  (format t "hej"))
+
+(start #'spawner)

@@ -1,8 +1,9 @@
 (defpackage :loopy
-  (:use :cl :non-block-io :arrows :iterate :queues :alexandria)
+  (:use :cl :non-block-io :arrows :iterate :queues :alexandria :data-list)
   (:import-from :osicat :get-monotonic-time)
   (:shadowing-import-from :log :log)
   (:export
+   ;; loop
    :start
    :cmd/stdin
    :cmd/sleep
@@ -11,13 +12,30 @@
    :cmd/move-in
    :cmd/move-out
    :cmd/send
-   :cmd/recv))
+   :cmd/recv
+   :thunk-return
+   ;; actor
+   :defactor
+   :await
+   :wait
+   :recv
+   :send
+   :stdin
+   :spawn))
 (in-package :loopy)
 (require :queues.simple-queue)
 (require :queues.priority-queue)
 
 (defun car< (cs1 cs2)
   (< (car cs1) (car cs2)))
+
+(define-condition thunk-return ()
+  ((cmd :initarg :cmd)
+   (next-thunks :initarg :next-thunks
+                :initform nil)))
+
+(defmacro thunk-return (cmd &optional next-thunks)
+  `(signal 'thunk-return :cmd ,cmd :next-thunks ,next-thunks))
 
 (defclass state ()
   ((thunks
@@ -66,9 +84,10 @@
 (defun cmd/move-in (state next-thunks)
   (with-slots (thunks next-address inboxes) state
     (log "moved in" (length next-thunks) "thunks with address" next-address)
-    (iter (with n = next-address)
-          (for nt in next-thunks)
-          (qpush thunks (lambda () (funcall nt n))))
+    (iter (for nt in next-thunks)
+          (qpush thunks (let ((nt nt)
+                              (n next-address))
+                          (lambda () (funcall nt n)))))
     (setf (gethash next-address inboxes)
           (make-queue :simple-queue))
     (incf next-address)))
@@ -76,6 +95,7 @@
 (defun cmd/move-out (state next-thunks address)
   (cmd/none state next-thunks)
   (with-slots (inboxes waiting) state
+    (assert (gethash address inboxes nil) () "already moved out ~a" address)
     (log "moved out" address ","
          "there were" (qsize (gethash address inboxes)) "messages that got thrown away")
     (remhash address inboxes)
@@ -142,7 +162,10 @@
     (iter (with n = (qsize thunks))
           (for i below n)
           (for thunk next (qpop thunks))
-          (multiple-value-bind (cmd next-thunks) (funcall thunk)
+          (multiple-value-bind (cmd next-thunks) (handler-case (funcall thunk)
+                                                   (thunk-return (tr)
+                                                     (with-slots (cmd next-thunks) tr
+                                                       (values cmd next-thunks))))
             (assert cmd () "a thunk must atleast return a cmd")
             (let ((next-thunks (iter (with ts = (if (listp next-thunks)
                                                     next-thunks
@@ -202,7 +225,7 @@
         ;; otherwise, there is nothing to do
         ))))
 
-(defun start (initial-thunk)
+(defun start-thunk (initial-thunk)
   (let ((state (make-instance 'state)))
     (qpush (thunks state) initial-thunk)
     (loop (when (nothing-to-do-p state)
@@ -216,3 +239,8 @@
           (process-io state)
           (maybe-sleep state))
     (log "exited")))
+
+(defun start (initial-actor)
+  (start-thunk (lambda ()
+                 (values 'cmd/move-in
+                         initial-actor))))
