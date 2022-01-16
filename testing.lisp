@@ -1,6 +1,7 @@
 (ql:quickload "loopy")
 (defpackage :loopy-testing
   (:use :cl :loopy)
+  (:import-from :alexandria :rotate)
   (:shadowing-import-from :log :log))
 (in-package :loopy-testing)
 
@@ -93,4 +94,61 @@
               (format t "nay2~%"))))
   (format t "hej"))
 
-(start #'spawner)
+(defactor looper
+    ((i 0))
+  (await (loop (when (> i 5)
+                 (skip))
+               (incf i)
+               (format t "hej")
+               (await (wait 1)))))
+
+; grep ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+(defparameter *workers* 4)
+
+(defactor grep
+    ((worker-i 0)
+     worker-aids)
+  (await (spawn #'grep-collector collector-aid))
+  (await (loop (when (>= worker-i *workers*)
+                 (skip))
+               (await (spawn #'grep-worker worker-aid))
+               (await (send collector-aid worker-aid))
+               (push worker-aid worker-aids)
+               (incf worker-i)))
+  (format t "the pids are: ~s and ~s" worker-aids collector-aid)
+  (await (loop (await (stdin line))
+               (when (not line)
+                 (skip))
+               (await (send line (car worker-aids)))
+               (setq worker-aids (rotate worker-aids))))
+  (setq worker-i 0)
+  (await (loop (when (>= worker-i *workers*)
+                 (skip))
+               (await (send nil (pop worker-aids)))
+               (incf worker-i)))
+  (format t "grep is done~%"))
+
+(defactor grep-worker
+    ()
+  (await (recv collector-aid))
+  (await (loop (await (recv line))
+               (await (if line
+                          ()
+                          ((await (send nil collector-aid))
+                           (skip))))
+               ;; process line
+               (await (send line collector-aid))))
+  (format t "worker done~%"))
+
+(defactor grep-collector
+    ((dead-workers 0))
+  (await (loop (await (recv line))
+               (unless line
+                 (incf dead-workers))
+               (when (>= dead-workers *workers*)
+                 (skip))
+               (princ line)))
+  (format t "collector done~%"))
+
+(start #'grep)
+; end of grep ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
