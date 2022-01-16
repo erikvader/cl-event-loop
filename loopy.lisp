@@ -21,7 +21,9 @@
    :recv
    :send
    :stdin
-   :spawn))
+   :spawn
+   :recurse
+   :skip))
 (in-package :loopy)
 (require :queues.simple-queue)
 (require :queues.priority-queue)

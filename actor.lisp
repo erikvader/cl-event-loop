@@ -1,9 +1,11 @@
 (in-package :loopy)
 
-;;TODO: are all needed?
+;;TODO: are all these needed?
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defvar *plug-hole* (gensym "hole"))
   (defvar *my-address* 'my-address)
+  (defvar *recurse* 'recurse)
+  (defvar *skip* 'skip)
   (defparameter *plugs* '((move-in . plug-move-in)
                           (move-out . plug-move-out)
                           (stdin . plug-stdin)
@@ -11,9 +13,11 @@
                           (recv . plug-recv)
                           (send . plug-send)
                           (spawn . plug-spawn)
-                          (if . plug-if)))
+                          (if . plug-if)
+                          (loop . plug-loop)))
 
-
+  ;;TODO: These could probably be functions without 'plug-'.
+  ;; That would enable previews of their arguments
   (defun plug-wait (duration)
     `(lambda (,*plug-hole*)
        `(values '(cmd/sleep ,',duration)
@@ -30,10 +34,11 @@
        `(progn ,@',body
                ,,*plug-hole*)))
 
-  (defun plug-recv (msg from)
+  (defun plug-recv (msg &optional from)
     `(lambda (,*plug-hole*)
        `(values `(cmd/recv ,,',*my-address*)
-                (lambda (,',msg ,',from)
+                (lambda (,',msg ,',(or from 'unused))
+                  ,',(unless from '(declare (ignore unused)))
                   ,,*plug-hole*))))
 
   (defun plug-send (msg to)
@@ -71,21 +76,25 @@
             (values 'cmd/none
                     (if ,',condition ,',then ,',else))))))
 
-  ;; (funcall (eval (plug-if '(and nil t) '((+ 1 1)) '((+ 2 2))))
-  ;;          '(+ 42 69))
-  ;; (funcall (eval (plug-move-in))
-  ;;          '(+ 42 69))
-  ;; (plug-wait 4)(LAMBDA (#:|hole0|) (LIST 'VALUES ''(CMD/SLEEP 4) `(LAMBDA () ,#:|hole0|)))
-  ;; (funcall (eval (plug-wait 4))
-  ;;          '(+ 42 69))
-  ;; (funcall (eval (plug-body '((+ 1 2) (/ 5 7))))
-  ;;          '(+ 42 69))
+  (defun plug-loop (&rest body)
+    (let ((continue (gensym "continue"))
+          (lbody (gensym "loop-body")))
+      `(lambda (,*plug-hole*)
+         `(let ((,',continue (lambda () ,,*plug-hole*))
+                ,',lbody)
+            (flet ((,',*recurse* ()
+                     (thunk-return 'cmd/none ,',lbody))
+                   (,',*skip* ()
+                     (thunk-return 'cmd/none ,',continue)))
+              (setq ,',lbody (lambda () ,(de-await ',body '(,*recurse*))))
+              (,',*recurse*))))))
 
   (defun awaitp (form)
     "form == (await ...)?"
     (and (listp form)
          (eq (car form) 'await)))
 
+  ;;TODO: let-statements should be easy to add
   (defun split-awaits (body)
     "splits body into components"
     (iter (for group in (groupby #'awaitp body))
@@ -113,34 +122,7 @@ innermost thunk returns END."
         (combine-plugs end))))
 
 (defmacro defactor (name local-variables &body body)
+  "Defines an actor."
   `(defun ,name (,*my-address*)
      (let ,local-variables
        ,(de-await body `(list 'cmd/move-out ,*my-address*)))))
-
-;; (defactor example-simple
-;;     ()
-;;   (setq my-address 5)
-;;   (await (recv msg from)))
-
-;; (defactor stdin-actor
-;;     ()
-;;   (await (stdin line))
-;;   (format t "i read ~a" line))
-
-;; (defactor example
-;;     ((asd 2)
-;;      (omg "hej")
-;;      msg
-;;      from)
-;;   (+ 1 2)
-;;   (await (recv msg from))
-;;   (await (wait 3))
-;;   (log "hejsan" msg from)
-;;   (await (recursive
-;;           (+ 1 1)
-;;           (stdin msg)
-;;           (when (string= msg "hej")
-;;             (skip))
-;;           (recurse)))
-;;   (log "slutet")
-;;   (await (spawn example)))
